@@ -1,0 +1,22 @@
+project_id = "bnpqtlidkcagnywfjqxw"
+
+[functions.register-device]
+verify_jwt = false
+
+[functions.remove-device]
+verify_jwt = false
+
+[functions.get-video-otp]
+verify_jwt = false
+
+[functions.update-video-progress]
+verify_jwt = false
+
+[functions.create-payment-session]
+verify_jwt = false
+
+[functions.verify-payment]
+verify_jwt = false
+
+[functions.get-devices]
+verify_jwt = false
