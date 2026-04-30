@@ -1,73 +1,116 @@
-# Welcome to your Lovable project
+# Elias Vocal Academy
 
-## Project info
+A full-stack online singing course platform serving Arabic-speaking students worldwide. Students purchase a course, sign in, and stream a structured curriculum of theory and practice videos with personal progress tracking.
 
-**URL**: https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID
+**Live:** [eliasvocalacademy.com](https://eliasvocalacademy.com)
 
-## How can I edit this code?
+---
 
-There are several ways of editing your application.
+## Overview
 
-**Use Lovable**
+The platform handles the full commerce + delivery loop in-house: account creation, payment authorization through an Israeli PSP, DRM-protected video streaming with per-user watermarking, multi-device session management, and progress tracking — all built on a Supabase + React stack and deployed as a single-page app with serverless edge functions.
 
-Simply visit the [Lovable Project](https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID) and start prompting.
+The UI is right-to-left (Arabic) and optimized for mobile-first consumption.
 
-Changes made via Lovable will be committed automatically to this repo.
+## Tech stack
 
-**Use your preferred IDE**
+**Frontend**
+- React 18 + TypeScript, built with Vite
+- Tailwind CSS + shadcn/ui (Radix primitives)
+- TanStack Query for server state, React Hook Form + Zod for forms
+- React Router v6
 
-If you want to work locally using your own IDE, you can clone this repo and push changes. Pushed changes will also be reflected in Lovable.
+**Backend**
+- Supabase (Postgres, Auth, Row-Level Security, Storage)
+- Deno-based Supabase Edge Functions for all server-side business logic
+- Zod schemas shared across functions for input validation
 
-The only requirement is having Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
+**Third-party integrations**
+- **VdoCipher** — DRM video delivery (Widevine / FairPlay) with dynamic watermarking
+- **HYP / Yaad Pay** — Israeli payment processor (credit cards, installments, ILS)
+- **FingerprintJS** — device identification for session management
 
-Follow these steps:
+## Architecture highlights
 
-```sh
-# Step 1: Clone the repository using the project's Git URL.
-git clone <YOUR_GIT_URL>
+### DRM-protected video delivery
+Videos are never served directly. Each playback request is authenticated through a `get-video-otp` edge function that:
+1. Verifies the user's JWT and looks up their `has_purchased` flag
+2. Resolves the internal `lesson_video_id` to a VdoCipher asset id (the mapping never reaches the client)
+3. Mints a short-lived (10-minute) OTP from the VdoCipher API
+4. Embeds a dynamic watermark — the user's name, email, and IP — burnt into the video stream every few seconds
 
-# Step 2: Navigate to the project directory.
-cd <YOUR_PROJECT_NAME>
+The result: the client only ever sees an opaque OTP, watermarks make screen-recording personally attributable, and revoking course access immediately revokes future playback.
 
-# Step 3: Install the necessary dependencies.
-npm i
+### Payment integration with idempotent state machine
+HYP requires a server-signed handoff to its hosted payment page. The `create-payment-session` function is designed around the reality that buyers retry, abandon, and double-submit. It:
+- Reuses orphan auth users from previous failed attempts (rather than 409-ing the buyer out)
+- Inserts a `pending_purchases` row with a `transaction_id` + `verification_token` before redirecting
+- Has explicit rollback paths for every failure branch (orphan auth user, orphan pending purchase, HYP timeout, HYP signing rejection)
+- Uses staged structured logging (`[stage=parse_request]`, `[stage=user_create]`, …) so production incidents can be diagnosed from logs alone
+- Hard-times-out the HYP `APISign` call at 10 seconds to avoid silent function deaths
 
-# Step 4: Start the development server with auto-reloading and an instant preview.
-npm run dev
+The companion `verify-payment` function closes the loop on the redirect back from HYP, flipping `has_purchased` and `tier` only after re-validating the signed response.
+
+### Authentication & access control
+- Email/password auth via Supabase
+- Postgres-backed role system (`admin` / `moderator` / `user`) checked via a SECURITY DEFINER `has_role()` RPC — roles live in a separate `user_roles` table, not on the user object, to prevent privilege escalation through profile updates
+- Row-Level Security policies enforce per-user data isolation at the database layer
+- A protected admin route surfaces user submissions with role-gated rendering
+
+### Multi-device tracking
+Devices are fingerprinted client-side and registered server-side on each playback. The schema and APIs (`register-device`, `remove-device`, `get-devices`) support hard device limits; current production policy is to track for analytics + watermarking without blocking, configurable from one place.
+
+### Edge function design
+Every function follows the same shape: CORS preflight → Zod-validated body → manual JWT verification → service-role DB client. The dual-client pattern (anon-key client purely to verify the caller's JWT, service-role client for all DB work) is deliberate — it keeps RLS as a defense-in-depth layer without forcing every backend operation through it.
+
+### Observability
+Edge functions emit `[stage=...] [Nms]` log lines at every meaningful boundary, with separate cleanup logs prefixed `[cleanup]`. Production failures can be triaged end-to-end from Supabase logs without reproducing locally.
+
+## Project structure
+
+```
+src/
+  pages/              Route components (Index, Lessons, Login, admin/, …)
+  components/         App-level components (VideoPlayer, Header, ProtectedRoute)
+  components/ui/      shadcn/ui primitives
+  contexts/           AuthContext — session, profile, roles, devices
+  hooks/              useLessons, useVideoSubmissions, useDeviceFingerprint
+  integrations/       Generated Supabase client + types
+
+supabase/
+  functions/          Edge functions (create-payment-session, verify-payment,
+                      get-video-otp, register-device, …)
+  functions/_shared/  Shared Zod schemas
+  migrations/         Versioned SQL migrations
 ```
 
-**Edit a file directly in GitHub**
+## Local development
 
-- Navigate to the desired file(s).
-- Click the "Edit" button (pencil icon) at the top right of the file view.
-- Make your changes and commit the changes.
+Prerequisites: Node.js 18+ (or Bun), a Supabase project, VdoCipher and HYP credentials.
 
-**Use GitHub Codespaces**
+```bash
+npm install
+npm run dev          # http://localhost:8080
+npm run build
+npm run lint
+```
 
-- Navigate to the main page of your repository.
-- Click on the "Code" button (green button) near the top right.
-- Select the "Codespaces" tab.
-- Click on "New codespace" to launch a new Codespace environment.
-- Edit files directly within the Codespace and commit and push your changes once you're done.
+Required client env vars (in `.env`):
 
-## What technologies are used for this project?
+```
+VITE_SUPABASE_URL=...
+VITE_SUPABASE_PUBLISHABLE_KEY=...
+```
 
-This project is built with:
+Edge function secrets (set in the Supabase dashboard):
 
-- Vite
-- TypeScript
-- React
-- shadcn-ui
-- Tailwind CSS
+```
+VDOCIPHER_API_SECRET=...
+HYP_MASOF=...
+HYP_KEY=...
+HYP_PASSP=...
+```
 
-## How can I deploy this project?
+## License
 
-Simply open [Lovable](https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID) and click on Share -> Publish.
-
-## Can I connect a custom domain to my Lovable project?
-
-Yes, you can!
-
-To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
-
-Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
+Proprietary. Source is published for portfolio review only.
